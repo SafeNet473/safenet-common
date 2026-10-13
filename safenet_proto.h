@@ -20,6 +20,18 @@ enum sn_type {
 	SN_T_ALERT  = 3, /* wearable -> root, relayed by its anchor */
 	SN_T_CMD    = 4, /* root -> wearable, through its last anchor */
 	SN_T_HELLO  = 5, /* anchor ESP -> root every 3 s: sn_hello_t health, not de-duplicated */
+	SN_T_SIGHTING   = 6, /* anchor nRF -> root every SN_SIGHT_WINDOW_MS, one per wearable heard */
+	SN_T_NRF_STATUS = 7, /* anchor nRF -> its ESP only, at boot and every SN_NRF_STATUS_MS */
+	/* Voice call: root <-> anchor ESP <-> anchor nRF <-> LE Audio <-> wearable.
+	 * Only the root opens a call (outside caller, or its answer to an SOS
+	 * seen as an event_seq change); the wearable never asks for one. Root
+	 * messages carry dest_id = wearable; the root picks the anchor (its
+	 * current location) and addresses that anchor ESP's MAC on the mesh. */
+	SN_T_VOICE_OPEN  = 8,  /* root -> anchor nRF: sn_voice_open_t */
+	SN_T_VOICE_DATA  = 9,  /* root -> anchor nRF: speaker audio, sn_voice_data_t + LC3, not de-duplicated */
+	SN_T_VOICE_CLOSE = 10, /* root -> anchor nRF: sn_voice_close_t */
+	SN_T_VOICE_STATE = 11, /* anchor nRF -> root on every state change: sn_voice_state_t */
+	SN_T_VOICE_UP    = 12, /* anchor nRF -> root: mic audio, sn_voice_data_t + LC3, not de-duplicated */
 };
 
 typedef struct __attribute__((packed)) {
@@ -50,6 +62,102 @@ typedef struct __attribute__((packed)) {
 	uint16_t uart_bad;
 } sn_hello_t;
 
+/* SN_T_SIGHTING payload. src_id is the anchor. One window's summary of a
+ * wearable's advertisements; anchors send nothing for wearables not heard. */
+#define SN_SIGHT_WINDOW_MS 1000
+
+typedef struct __attribute__((packed)) {
+	uint8_t  wearable_id;
+	int8_t   rssi_avg;  /* mean over the window, dBm */
+	int8_t   rssi_max;  /* strongest in the window, dBm */
+	uint8_t  n_heard;   /* advertisements heard in the window (saturates at 255) */
+	uint16_t event_seq; /* latest seen; a change means a new alert (e.g. a fall) */
+} sn_sighting_t;
+
+/* SN_T_NRF_STATUS payload. src_id is the anchor ID, which is how the ESP
+ * learns it even when no wearable is around. The ESP keeps the last one and
+ * does not forward it; an uptime that goes backwards means the nRF rebooted. */
+#define SN_NRF_STATUS_MS 5000
+
+typedef struct __attribute__((packed)) {
+	uint32_t uptime_s;
+	uint16_t adv_heard;    /* SafeNet advertisements accepted (wraps) */
+	uint16_t link_dropped; /* frames dropped because the UART queue was full (wraps) */
+} sn_nrf_status_t;
+
+/* ---- Voice call ----------------------------------------------------------
+ * LC3 is encoded and decoded only at the ends (root side and wearable); the
+ * anchor moves frames between the mesh and a bidirectional CIS. One call per
+ * anchor. A handover mid-call is a VOICE_CLOSE to the old anchor and a
+ * VOICE_OPEN to the new one. */
+#define SN_VOICE_CODEC_LC3 1
+
+/* sn_voice_open_t.dirs */
+#define SN_VOICE_DIR_DOWN 0x01 /* root -> wearable speaker */
+#define SN_VOICE_DIR_UP   0x02 /* wearable mic -> root */
+
+typedef struct __attribute__((packed)) {
+	uint8_t  stream_id;      /* chosen by the root, echoed in every voice message */
+	uint8_t  codec;          /* SN_VOICE_CODEC_LC3, both directions */
+	uint16_t sample_rate_hz; /* 16000 */
+	uint16_t frame_us;       /* 10000 */
+	uint8_t  octets;         /* bytes per LC3 frame: 40 = 32 kbit/s at 10 ms */
+	uint8_t  prebuffer;      /* down: frames to buffer before the first SDU (jitter) */
+	uint8_t  dirs;           /* SN_VOICE_DIR_*: normally both */
+	uint8_t  up_batch;       /* up: mic frames per VOICE_UP packet */
+} sn_voice_open_t;
+
+/* VOICE_DATA and VOICE_UP payload, followed by n_frames * frame_len bytes.
+ * Several frames per packet: the mesh is capped by packets per second, not
+ * bytes (Test 2). Down: frames whose slot has already passed at the anchor
+ * are dropped, not played late. Up: the root's jitter buffer does the same. */
+typedef struct __attribute__((packed)) {
+	uint8_t  stream_id;
+	uint8_t  n_frames;
+	uint8_t  frame_len;   /* = octets from VOICE_OPEN */
+	uint16_t first_frame; /* frame number of the first frame; +1 per frame_us,
+			       * counted per direction from 0 at stream start */
+} sn_voice_data_t;
+
+#define SN_VOICE_MAX_FRAMES(frame_len) ((255 - sizeof(sn_voice_data_t)) / (frame_len))
+
+typedef struct __attribute__((packed)) {
+	uint8_t stream_id;
+	uint8_t reason; /* enum sn_voice_reason */
+} sn_voice_close_t;
+
+enum sn_voice_state {
+	SN_VOICE_IDLE       = 0,
+	SN_VOICE_CONNECTING = 1, /* ACL + CIS setup to the wearable (it auto-answers) */
+	SN_VOICE_STREAMING  = 2,
+	SN_VOICE_CLOSED     = 3, /* reason says why */
+};
+
+enum sn_voice_reason {
+	SN_VOICE_R_NONE        = 0,
+	SN_VOICE_R_ROOT_CLOSED = 1, /* VOICE_CLOSE received */
+	SN_VOICE_R_NOT_HEARD   = 2, /* wearable not in this anchor's scan cache */
+	SN_VOICE_R_CONN_FAILED = 3, /* ACL or CIS setup failed */
+	SN_VOICE_R_LINK_LOST   = 4, /* wearable dropped mid-stream */
+	SN_VOICE_R_STARVED     = 5, /* no VOICE_DATA for SN_VOICE_STARVE_MS */
+	SN_VOICE_R_BUSY        = 6, /* another stream is open on this anchor */
+	SN_VOICE_R_BAD_CONFIG  = 7,
+};
+
+#define SN_VOICE_STARVE_MS 2000
+
+typedef struct __attribute__((packed)) {
+	uint8_t  stream_id;
+	uint8_t  wearable_id;
+	uint8_t  state;       /* enum sn_voice_state */
+	uint8_t  reason;      /* enum sn_voice_reason */
+	uint16_t sent;        /* down: SDUs sent to the wearable (wraps) */
+	uint16_t late;        /* down: frames dropped for arriving after their slot (wraps) */
+	uint16_t underruns;   /* down: SDU slots with no frame ready (wraps) */
+	uint16_t up_frames;   /* up: mic frames received from the wearable (wraps) */
+	uint16_t up_missing;  /* up: CIS intervals with no valid SDU from the wearable (wraps) */
+} sn_voice_state_t;
+
 /* Wearable advertising: manufacturer-specific data (AD type 0xFF) body.
  * Anchors connect only to advertisers carrying SN_COMPANY_ID and an ID in
  * the wearable range. 0xFFFF is the Bluetooth SIG test/unassigned ID. */
@@ -70,6 +178,12 @@ SN_STATIC_ASSERT(sizeof(sn_hdr_t) == 7, "sn_hdr_t must be 7 bytes");
 SN_STATIC_ASSERT(sizeof(sn_attach_t) == 4, "sn_attach_t must be 4 bytes");
 SN_STATIC_ASSERT(sizeof(sn_adv_t) == 5, "sn_adv_t must be 5 bytes");
 SN_STATIC_ASSERT(sizeof(sn_hello_t) == 12, "sn_hello_t must be 12 bytes");
+SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 6, "sn_sighting_t must be 6 bytes");
+SN_STATIC_ASSERT(sizeof(sn_nrf_status_t) == 8, "sn_nrf_status_t must be 8 bytes");
+SN_STATIC_ASSERT(sizeof(sn_voice_open_t) == 10, "sn_voice_open_t must be 10 bytes");
+SN_STATIC_ASSERT(sizeof(sn_voice_data_t) == 5, "sn_voice_data_t must be 5 bytes");
+SN_STATIC_ASSERT(sizeof(sn_voice_close_t) == 2, "sn_voice_close_t must be 2 bytes");
+SN_STATIC_ASSERT(sizeof(sn_voice_state_t) == 14, "sn_voice_state_t must be 14 bytes");
 
 /* Wraparound-safe: is seq a newer than b? */
 static inline int sn_seq_newer(uint16_t a, uint16_t b)

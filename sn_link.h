@@ -10,7 +10,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SN_LINK_MAX_BODY 64
+/* sn_hdr_t (7) + the largest payload sn_hdr_t.len allows (255): a root
+ * downlink body, e.g. VOICE_DATA, crosses the UART unchanged. */
+#define SN_LINK_MAX_BODY (7 + 255)
 /* Worst-case encoded size for a body of n bytes, CRC and delimiter included. */
 #define SN_LINK_FRAME_MAX(n) ((n) + 2 + ((n) + 2) / 254 + 2)
 
