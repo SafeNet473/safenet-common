@@ -50,6 +50,23 @@ typedef struct __attribute__((packed)) {
 	int8_t   rssi;     /* of the advertisement the anchor connected from */
 } sn_attach_t;
 
+/* SN_T_ALERT payload. src_id/seq are the relaying anchor's (so the anchor
+ * ESP keeps learning its own ID); the alert itself is (wearable_id,
+ * event_seq), which the root/dashboard de-duplicate on, since every anchor
+ * that hears the wearable relays it. */
+enum sn_event_kind {
+	SN_EVT_NONE = 0,
+	SN_EVT_FALL = 1, /* fall detector decision */
+	SN_EVT_SOS  = 2, /* button */
+};
+
+typedef struct __attribute__((packed)) {
+	uint8_t  wearable_id;
+	uint8_t  kind;      /* enum sn_event_kind */
+	uint16_t event_seq; /* from the advertisement */
+	int8_t   rssi;      /* of that advertisement at this anchor */
+} sn_alert_t;
+
 /* SN_T_HELLO payload. src_id is the anchor ID learned from its nRF
  * (SN_ID_BCAST until the nRF has sent a frame); the root keys on the MAC. */
 typedef struct __attribute__((packed)) {
@@ -167,6 +184,8 @@ typedef struct __attribute__((packed)) {
 	uint16_t company;  /* SN_COMPANY_ID */
 	uint8_t  wearable_id;
 	uint16_t conn_cnt; /* value the next connection gets; persisted across reboots */
+	uint16_t event_seq; /* bumped per fall/SOS, persisted; anchors alert on a change */
+	uint8_t  event_kind; /* enum sn_event_kind of the latest event_seq */
 } sn_adv_t;
 
 #ifdef __cplusplus
@@ -176,7 +195,8 @@ typedef struct __attribute__((packed)) {
 #endif
 SN_STATIC_ASSERT(sizeof(sn_hdr_t) == 7, "sn_hdr_t must be 7 bytes");
 SN_STATIC_ASSERT(sizeof(sn_attach_t) == 4, "sn_attach_t must be 4 bytes");
-SN_STATIC_ASSERT(sizeof(sn_adv_t) == 5, "sn_adv_t must be 5 bytes");
+SN_STATIC_ASSERT(sizeof(sn_adv_t) == 8, "sn_adv_t must be 8 bytes");
+SN_STATIC_ASSERT(sizeof(sn_alert_t) == 5, "sn_alert_t must be 5 bytes");
 SN_STATIC_ASSERT(sizeof(sn_hello_t) == 12, "sn_hello_t must be 12 bytes");
 SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 6, "sn_sighting_t must be 6 bytes");
 SN_STATIC_ASSERT(sizeof(sn_nrf_status_t) == 8, "sn_nrf_status_t must be 8 bytes");
