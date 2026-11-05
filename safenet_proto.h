@@ -22,16 +22,16 @@ enum sn_type {
 	SN_T_HELLO  = 5, /* anchor ESP -> root every 3 s: sn_hello_t health, not de-duplicated */
 	SN_T_SIGHTING   = 6, /* anchor nRF -> root every SN_SIGHT_WINDOW_MS, one per wearable heard */
 	SN_T_NRF_STATUS = 7, /* anchor nRF -> its ESP only, at boot and every SN_NRF_STATUS_MS */
-	/* Voice call: root <-> anchor ESP <-> anchor nRF <-> LE Audio <-> wearable.
-	 * Only the root opens a call (outside caller, or its answer to an SOS
-	 * seen as an event_seq change); the wearable never asks for one. Root
-	 * messages carry dest_id = wearable; the root picks the anchor (its
-	 * current location) and addresses that anchor ESP's MAC on the mesh. */
+	/* Voice call: root <-> anchor ESP <-> anchor nRF <-> CIS <-> wearable.
+	 * Only the root opens a link, in answer to a fall or SOS alert. Root
+	 * messages carry dest_id = wearable; the root picks the anchor and
+	 * addresses that anchor ESP's MAC on the mesh. */
 	SN_T_VOICE_OPEN  = 8,  /* root -> anchor nRF: sn_voice_open_t */
-	SN_T_VOICE_DATA  = 9,  /* root -> anchor nRF: speaker audio, sn_voice_data_t + LC3, not de-duplicated */
+	SN_T_VOICE_DATA  = 9,  /* root -> anchor nRF: sn_voice_data_t + frames, not de-duplicated */
 	SN_T_VOICE_CLOSE = 10, /* root -> anchor nRF: sn_voice_close_t */
-	SN_T_VOICE_STATE = 11, /* anchor nRF -> root on every state change: sn_voice_state_t */
-	SN_T_VOICE_UP    = 12, /* anchor nRF -> root: mic audio, sn_voice_data_t + LC3, not de-duplicated */
+	SN_T_VOICE_STATE = 11, /* anchor nRF -> root on every change and every SN_VOICE_STATE_MS: sn_voice_state_t */
+	SN_T_VOICE_UP    = 12, /* anchor nRF -> root: sn_voice_data_t + frames, not de-duplicated */
+	SN_T_CALL_EVENT  = 13, /* root -> Pi only: sn_call_event_t */
 };
 
 typedef struct __attribute__((packed)) {
@@ -57,8 +57,17 @@ typedef struct __attribute__((packed)) {
 enum sn_event_kind {
 	SN_EVT_NONE = 0,
 	SN_EVT_FALL = 1, /* fall detector decision */
-	SN_EVT_SOS  = 2, /* button */
+	SN_EVT_SOS  = 2, /* red button: call now */
+	SN_EVT_CANCEL = 3, /* green button: cancels this wearable's newest FALL or SOS */
 };
+
+/* How long the wearer can cancel, on the wearable from the fall's confirmation
+ * or the red press, and on the root from the first ALERT. The fall detector's
+ * ~2 s check comes first, so a fall goes live about 15 s after its candidate.
+ * The root starts later, so a cancel in the last moment still reaches it; a
+ * lost cancel costs an unwanted call, never a missed one. */
+#define SN_GRACE_FALL_MS 13000
+#define SN_GRACE_SOS_MS  3000
 
 typedef struct __attribute__((packed)) {
 	uint8_t  wearable_id;
@@ -103,11 +112,34 @@ typedef struct __attribute__((packed)) {
 } sn_nrf_status_t;
 
 /* ---- Voice call ----------------------------------------------------------
- * LC3 is encoded and decoded only at the ends (root side and wearable); the
- * anchor moves frames between the mesh and a bidirectional CIS. One call per
- * anchor. A handover mid-call is a VOICE_CLOSE to the old anchor and a
- * VOICE_OPEN to the new one. */
+ * LC3 and AES-128-CCM exist only at the ends (Pi and wearable). Anchors and the
+ * root's mesh side move opaque frames between the Pi and a bidirectional CIS,
+ * one call per anchor. Moving a call is a VOICE_CLOSE to the old anchor and a
+ * VOICE_OPEN to the new one; it happens only when a link fails or fails its
+ * probe, never because the location changed.
+ *
+ * The link comes up during the grace period and carries probe frames over the
+ * whole path, with the mic off, so the root measures the real path before the
+ * call needs it. Going live changes only what the frames hold.
+ *
+ * Every frame starts with session (4) | counter (2), little-endian:
+ *   session 0   probe: sn_voice_probe_t padded with zeros to frame_len. Never
+ *               decrypted or played. The root does not pass these to the Pi.
+ *   otherwise   audio: voice ciphertext | 4-byte tag. Sessions are random and
+ *               never 0. */
 #define SN_VOICE_CODEC_LC3 1
+
+#define SN_VOICE_LC3_OCTETS      40 /* 32 kbit/s at 10 ms */
+#define SN_VOICE_CRYPTO_OVERHEAD 10 /* session 4, counter 2, tag 4 */
+#define SN_VOICE_FRAME_OCTETS    (SN_VOICE_LC3_OCTETS + SN_VOICE_CRYPTO_OVERHEAD)
+#define SN_VOICE_SESSION_PROBE   0
+
+typedef struct __attribute__((packed)) {
+	uint32_t session;    /* SN_VOICE_SESSION_PROBE */
+	uint16_t counter;    /* +1 per frame; a gap at the far end is a lost frame */
+	uint16_t rx_ok;      /* wearable -> root: downlink frames received (wraps); else 0 */
+	uint16_t rx_missing; /* wearable -> root: downlink frames lost (wraps); else 0 */
+} sn_voice_probe_t;
 
 /* sn_voice_open_t.dirs */
 #define SN_VOICE_DIR_DOWN 0x01 /* root -> wearable speaker */
@@ -118,10 +150,10 @@ typedef struct __attribute__((packed)) {
 	uint8_t  codec;          /* SN_VOICE_CODEC_LC3, both directions */
 	uint16_t sample_rate_hz; /* 16000 */
 	uint16_t frame_us;       /* 10000 */
-	uint8_t  octets;         /* bytes per LC3 frame: 40 = 32 kbit/s at 10 ms */
+	uint8_t  octets;         /* bytes per frame on the CIS: SN_VOICE_FRAME_OCTETS */
 	uint8_t  prebuffer;      /* down: frames to buffer before the first SDU (jitter) */
 	uint8_t  dirs;           /* SN_VOICE_DIR_*: normally both */
-	uint8_t  up_batch;       /* up: mic frames per VOICE_UP packet */
+	uint8_t  up_batch;       /* up: frames per mesh packet; the anchor ESP does the batching */
 } sn_voice_open_t;
 
 /* VOICE_DATA and VOICE_UP payload, followed by n_frames * frame_len bytes.
@@ -148,6 +180,7 @@ enum sn_voice_state {
 	SN_VOICE_CONNECTING = 1, /* ACL + CIS setup to the wearable (it auto-answers) */
 	SN_VOICE_STREAMING  = 2,
 	SN_VOICE_CLOSED     = 3, /* reason says why */
+	SN_VOICE_RECONNECTING = 4, /* link lost; the anchor retries for SN_VOICE_RETRY_MS */
 };
 
 enum sn_voice_reason {
@@ -155,13 +188,22 @@ enum sn_voice_reason {
 	SN_VOICE_R_ROOT_CLOSED = 1, /* VOICE_CLOSE received */
 	SN_VOICE_R_NOT_HEARD   = 2, /* wearable not in this anchor's scan cache */
 	SN_VOICE_R_CONN_FAILED = 3, /* ACL or CIS setup failed */
-	SN_VOICE_R_LINK_LOST   = 4, /* wearable dropped mid-stream */
+	SN_VOICE_R_LINK_LOST   = 4, /* link lost and SN_VOICE_RETRY_MS of retries failed */
 	SN_VOICE_R_STARVED     = 5, /* no VOICE_DATA for SN_VOICE_STARVE_MS */
 	SN_VOICE_R_BUSY        = 6, /* another stream is open on this anchor */
 	SN_VOICE_R_BAD_CONFIG  = 7,
+	SN_VOICE_R_CANCELLED   = 8, /* VOICE_CLOSE: the wearer pressed green */
+	SN_VOICE_R_MOVING      = 9, /* VOICE_CLOSE: the root is trying another anchor */
 };
 
 #define SN_VOICE_STARVE_MS 2000
+#define SN_VOICE_STATE_MS  1000
+#define SN_VOICE_RETRY_MS  3000
+
+/* HCI disconnect reasons the anchor sends, so a wearable can tell a finished
+ * call from a move. A supervision timeout means the link was lost. */
+#define SN_VOICE_DISC_ENDED  0x13 /* stop answering */
+#define SN_VOICE_DISC_MOVING 0x14 /* stay connectable, another anchor is coming */
 
 typedef struct __attribute__((packed)) {
 	uint8_t  stream_id;
@@ -173,7 +215,28 @@ typedef struct __attribute__((packed)) {
 	uint16_t underruns;   /* down: SDU slots with no frame ready (wraps) */
 	uint16_t up_frames;   /* up: mic frames received from the wearable (wraps) */
 	uint16_t up_missing;  /* up: CIS intervals with no valid SDU from the wearable (wraps) */
+	uint8_t  attempts;    /* connection attempts since VOICE_OPEN (saturates) */
+	uint8_t  reconnects;  /* links re-established since VOICE_OPEN (saturates) */
 } sn_voice_state_t;
+
+/* SN_T_CALL_EVENT payload, root -> Pi, on every phase change. */
+enum sn_call_phase {
+	SN_CALL_PH_GRACE     = 1, /* alert raised, wearer can cancel, no audio */
+	SN_CALL_PH_LIVE      = 2, /* start audio for stream_id */
+	SN_CALL_PH_REPAIRING = 3, /* link lost, audio paused, being restored */
+	SN_CALL_PH_ENDED     = 4,
+	SN_CALL_PH_CANCELLED = 5, /* the wearer pressed green */
+	SN_CALL_PH_NO_CALL   = 6, /* alert stands, but no call: at the limit or no anchor */
+};
+
+typedef struct __attribute__((packed)) {
+	uint8_t stream_id;   /* 0 for SN_CALL_PH_NO_CALL */
+	uint8_t wearable_id;
+	uint8_t anchor_id;   /* 0 if none yet */
+	uint8_t kind;        /* enum sn_event_kind that raised it */
+	uint8_t phase;       /* enum sn_call_phase */
+	uint8_t reason;      /* enum sn_voice_reason, for ENDED and NO_CALL */
+} sn_call_event_t;
 
 /* Wearable advertising: manufacturer-specific data (AD type 0xFF) body.
  * Anchors connect only to advertisers carrying SN_COMPANY_ID and an ID in
@@ -203,7 +266,9 @@ SN_STATIC_ASSERT(sizeof(sn_nrf_status_t) == 8, "sn_nrf_status_t must be 8 bytes"
 SN_STATIC_ASSERT(sizeof(sn_voice_open_t) == 10, "sn_voice_open_t must be 10 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_data_t) == 5, "sn_voice_data_t must be 5 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_close_t) == 2, "sn_voice_close_t must be 2 bytes");
-SN_STATIC_ASSERT(sizeof(sn_voice_state_t) == 14, "sn_voice_state_t must be 14 bytes");
+SN_STATIC_ASSERT(sizeof(sn_voice_state_t) == 16, "sn_voice_state_t must be 16 bytes");
+SN_STATIC_ASSERT(sizeof(sn_voice_probe_t) == 10, "sn_voice_probe_t must be 10 bytes");
+SN_STATIC_ASSERT(sizeof(sn_call_event_t) == 6, "sn_call_event_t must be 6 bytes");
 
 /* Wraparound-safe: is seq a newer than b? */
 static inline int sn_seq_newer(uint16_t a, uint16_t b)
