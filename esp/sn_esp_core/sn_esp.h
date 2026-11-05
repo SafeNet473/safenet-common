@@ -1,6 +1,7 @@
 #pragma once
 /* Shared state between the mesh core (main.c) and the two roles. */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 extern bool sn_is_root;
@@ -14,5 +15,6 @@ extern volatile int sn_child_count;
 
 void sn_led_flicker(void);
 
-void anchor_start(void); /* UART from the nRF -> mesh -> root */
+void anchor_start(void); /* UART from the nRF <-> mesh <-> root */
+void anchor_nrf_send(const void *body, size_t n); /* frames and queues one body to the nRF */
 void root_start(void);   /* mesh -> wearable table -> USB console */
