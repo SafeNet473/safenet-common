@@ -30,7 +30,7 @@
 
 static const char *TAG = "safenet";
 
-static const uint8_t MESH_ID[6] = { 0x5a, 0xfe, 0x4e, 0x70, 0x00, 0x03 };
+static const uint8_t MESH_ID[6] = { 0x5a, 0xfe, 0x4e, 0x70, 0x00, CONFIG_SN_MESH_ID_LAST };
 #define LED_GPIO  GPIO_NUM_2
 #define LED_TICK_MS 25
 
