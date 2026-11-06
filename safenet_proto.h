@@ -199,6 +199,10 @@ enum sn_voice_reason {
 #define SN_VOICE_STARVE_MS 2000
 #define SN_VOICE_STATE_MS  1000
 #define SN_VOICE_RETRY_MS  3000
+/* Either end: no valid SDU for this long means the link is lost; drop it and
+ * start over without waiting for the supervision timeout. The anchor sends a
+ * filler frame in any slot it has nothing for, so silence is never normal. */
+#define SN_VOICE_SILENT_MS 300
 
 /* HCI disconnect reasons the anchor sends, so a wearable can tell a finished
  * call from a move. A supervision timeout means the link was lost. */
