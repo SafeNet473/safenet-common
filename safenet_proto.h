@@ -241,7 +241,14 @@ typedef struct __attribute__((packed)) {
 /* Wearable advertising: manufacturer-specific data (AD type 0xFF) body.
  * Anchors connect only to advertisers carrying SN_COMPANY_ID and an ID in
  * the wearable range. 0xFFFF is the Bluetooth SIG test/unassigned ID. */
+#if defined(CONFIG_SN_COMPANY_ID)
+/* Bench builds set another value, so other SafeNet systems nearby ignore them:
+ * on 2026-11-05 test SOS presses reached another team's root and placed a real
+ * phone call. Anchors and wearables of one system must agree. */
+#define SN_COMPANY_ID CONFIG_SN_COMPANY_ID
+#else
 #define SN_COMPANY_ID 0xFFFF
+#endif
 
 typedef struct __attribute__((packed)) {
 	uint16_t company;  /* SN_COMPANY_ID */
