@@ -98,6 +98,8 @@ typedef struct __attribute__((packed)) {
 	int8_t   rssi_max;  /* strongest in the window, dBm */
 	uint8_t  n_heard;   /* advertisements heard in the window (saturates at 255) */
 	uint16_t event_seq; /* latest seen; a change means a new alert (e.g. a fall) */
+	uint8_t  flags;     /* SN_WEAR_F_* of the latest advertisement. Anchors from
+			     * before 2026-11-05 send the 6 bytes above only. */
 } sn_sighting_t;
 
 /* SN_T_NRF_STATUS payload. src_id is the anchor ID, which is how the ESP
@@ -259,8 +261,17 @@ typedef struct __attribute__((packed)) {
 	uint8_t  wearable_id;
 	uint16_t conn_cnt; /* value the next connection gets; persisted across reboots */
 	uint16_t event_seq; /* bumped per fall/SOS, persisted; anchors alert on a change */
-	uint8_t  event_kind; /* enum sn_event_kind of the latest event_seq */
+	uint8_t  event_kind; /* low nibble: enum sn_event_kind of the latest event_seq;
+			      * top bits: SN_WEAR_F_* status of the wearable */
 } sn_adv_t;
+
+/* sn_adv_t.event_kind is split: the kind of the latest event in the low
+ * nibble (0-2 today), wearable status in the top bits, so the advertisement
+ * stays 8 bytes. Anchors pass the flags up in sn_sighting_t.flags. */
+#define SN_EVT_KIND_MASK 0x0F
+#define SN_WEAR_F_TOUCH  0x40 /* has a touch (worn) sensor: SN_WEAR_F_WORN is valid */
+#define SN_WEAR_F_WORN   0x80 /* the touch sensor is touched: worn */
+#define SN_WEAR_F_MASK   (SN_WEAR_F_TOUCH | SN_WEAR_F_WORN)
 
 #ifdef __cplusplus
 #define SN_STATIC_ASSERT static_assert
@@ -272,7 +283,7 @@ SN_STATIC_ASSERT(sizeof(sn_attach_t) == 4, "sn_attach_t must be 4 bytes");
 SN_STATIC_ASSERT(sizeof(sn_adv_t) == 8, "sn_adv_t must be 8 bytes");
 SN_STATIC_ASSERT(sizeof(sn_alert_t) == 5, "sn_alert_t must be 5 bytes");
 SN_STATIC_ASSERT(sizeof(sn_hello_t) == 12, "sn_hello_t must be 12 bytes");
-SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 6, "sn_sighting_t must be 6 bytes");
+SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 7, "sn_sighting_t must be 7 bytes");
 SN_STATIC_ASSERT(sizeof(sn_nrf_status_t) == 8, "sn_nrf_status_t must be 8 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_open_t) == 10, "sn_voice_open_t must be 10 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_data_t) == 5, "sn_voice_data_t must be 5 bytes");
