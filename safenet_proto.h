@@ -2,6 +2,7 @@
 /* SafeNet message format shared by wearable, anchor nRF, anchor ESP and root.
  * Plain C so Zephyr and ESP-IDF can both include it. All targets are
  * little-endian; multi-byte fields are little-endian on the wire. */
+#include <stddef.h>
 #include <stdint.h>
 
 #define SN_PROTO_VER 1
@@ -86,7 +87,12 @@ typedef struct __attribute__((packed)) {
 	uint32_t uptime_s;
 	uint16_t uart_ok;     /* frames from the nRF (wraps) */
 	uint16_t uart_bad;
+	/* Added 2026-11-10: the parent's softAP BSSID (all zero if unknown). The
+	 * root also accepts the older 12-byte HELLO without it. */
+	uint8_t  parent[6];
 } sn_hello_t;
+
+#define SN_HELLO_V1_SIZE 12 /* sn_hello_t before parent[] */
 
 /* SN_T_SIGHTING payload. src_id is the anchor. One window's summary of a
  * wearable's advertisements; anchors send nothing for wearables not heard. */
@@ -282,7 +288,8 @@ SN_STATIC_ASSERT(sizeof(sn_hdr_t) == 7, "sn_hdr_t must be 7 bytes");
 SN_STATIC_ASSERT(sizeof(sn_attach_t) == 4, "sn_attach_t must be 4 bytes");
 SN_STATIC_ASSERT(sizeof(sn_adv_t) == 8, "sn_adv_t must be 8 bytes");
 SN_STATIC_ASSERT(sizeof(sn_alert_t) == 5, "sn_alert_t must be 5 bytes");
-SN_STATIC_ASSERT(sizeof(sn_hello_t) == 12, "sn_hello_t must be 12 bytes");
+SN_STATIC_ASSERT(sizeof(sn_hello_t) == 18, "sn_hello_t must be 18 bytes");
+SN_STATIC_ASSERT(offsetof(sn_hello_t, parent) == SN_HELLO_V1_SIZE, "parent[] follows the v1 fields");
 SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 7, "sn_sighting_t must be 7 bytes");
 SN_STATIC_ASSERT(sizeof(sn_nrf_status_t) == 8, "sn_nrf_status_t must be 8 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_open_t) == 10, "sn_voice_open_t must be 10 bytes");
