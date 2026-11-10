@@ -22,6 +22,7 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 #include "esp_mesh.h"
+#include "esp_mesh_internal.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "nvs_flash.h"
@@ -73,6 +74,85 @@ static bool parse_mac(const char *s, uint8_t mac[6])
 		      &mac[0], &mac[1], &mac[2], &mac[3], &mac[4], &mac[5]) == 6;
 }
 
+static const char *bw_name(wifi_interface_t ifx)
+{
+	wifi_bandwidth_t bw;
+
+	if (esp_wifi_get_bandwidth(ifx, &bw) != ESP_OK) {
+		return "?";
+	}
+	return bw == WIFI_BW20 ? "20" : bw == WIFI_BW40 ? "40" : "other";
+}
+
+/* Both mesh interfaces at 20 MHz (see SN_MESH_HT20), set before Wi-Fi starts.
+ * The IDF refuses a bandwidth for a disabled interface, so AP+STA mode (what
+ * the mesh runs in) is set first. Setting it after esp_mesh_start() instead
+ * returned ESP_OK, but no anchor, old or new, could join that root
+ * (2026-11-10): changing a running mesh AP breaks it. */
+static void wifi_ht20_before_start(void)
+{
+#if CONFIG_SN_MESH_HT20
+	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+	esp_err_t ap = esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW20);
+	esp_err_t sta = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW20);
+
+	ESP_LOGI(TAG, "wifi bandwidth before start: AP %s, STA %s", esp_err_to_name(ap),
+		 esp_err_to_name(sta));
+#endif
+}
+
+static void mesh_log_bw(void)
+{
+#if CONFIG_SN_MESH_HT20
+	const char *note = "";
+#else
+	const char *note = " (IDF default)";
+#endif
+	ESP_LOGI(TAG, "mesh bandwidth: AP %s MHz, STA %s MHz%s", bw_name(WIFI_IF_AP),
+		 bw_name(WIFI_IF_STA), note);
+}
+
+/* Parent selection and switching (see SN_MESH_SWITCH_PARENT). The library is
+ * closed and its defaults undocumented, so they are logged next to ours. */
+static void mesh_parent_tune(void)
+{
+	mesh_rssi_threshold_t th;
+	mesh_switch_parent_t p;
+
+	if (esp_mesh_get_rssi_threshold(&th) == ESP_OK) {
+		ESP_LOGI(TAG, "mesh rssi thresholds: high %d medium %d low %d", th.high, th.medium,
+			 th.low);
+	}
+	if (esp_mesh_get_switch_parent_paras(&p) != ESP_OK) {
+		ESP_LOGW(TAG, "mesh parent switch: can't read the defaults");
+		return;
+	}
+	ESP_LOGI(TAG, "mesh parent switch default: duration %d ms, cnx %d, select %d, switch %d, "
+		 "backoff %d", p.duration_ms, p.cnx_rssi, p.select_rssi, p.switch_rssi,
+		 p.backoff_rssi);
+#if CONFIG_SN_MESH_SWITCH_PARENT
+	/* The header asks for select > switch, but the library's own defaults
+	 * are equal (-78/-78) and accepted, so equal is allowed here. */
+	_Static_assert(CONFIG_SN_MESH_SELECT_RSSI >= CONFIG_SN_MESH_SWITCH_RSSI,
+		       "select RSSI must not be below switch RSSI");
+	p.duration_ms = CONFIG_SN_MESH_WEAK_MS;
+	p.cnx_rssi = CONFIG_SN_MESH_CNX_RSSI;
+	p.select_rssi = CONFIG_SN_MESH_SELECT_RSSI;
+	p.switch_rssi = CONFIG_SN_MESH_SWITCH_RSSI;
+
+	esp_err_t err = esp_mesh_set_switch_parent_paras(&p);
+
+	if (err == ESP_OK && esp_mesh_get_switch_parent_paras(&p) == ESP_OK) {
+		ESP_LOGI(TAG, "mesh parent switch set: duration %d ms, cnx %d, select %d, switch %d, "
+			 "backoff %d", p.duration_ms, p.cnx_rssi, p.select_rssi, p.switch_rssi,
+			 p.backoff_rssi);
+	} else {
+		ESP_LOGW(TAG, "mesh parent switch: set failed (%s), defaults kept",
+			 esp_err_to_name(err));
+	}
+#endif
+}
+
 static void mesh_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
 	switch (id) {
@@ -105,7 +185,8 @@ static void mesh_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 		mesh_event_child_connected_t *c = data;
 
 		sn_child_count++;
-		ESP_LOGI(TAG, "<CHILD_CONNECTED> " MACSTR, MAC2STR(c->mac));
+		ESP_LOGI(TAG, "<CHILD_CONNECTED> " MACSTR " (AP %s MHz)", MAC2STR(c->mac),
+			 bw_name(WIFI_IF_AP));
 		break;
 	}
 	case MESH_EVENT_CHILD_DISCONNECTED: {
@@ -165,6 +246,7 @@ void app_main(void)
 	ESP_ERROR_CHECK(esp_wifi_init(&wcfg));
 	/* RAM storage: no stale mesh/Wi-Fi state carried between runs. */
 	ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
+	wifi_ht20_before_start();
 	ESP_ERROR_CHECK(esp_wifi_start());
 
 	ESP_ERROR_CHECK(esp_mesh_init());
@@ -199,7 +281,9 @@ void app_main(void)
 	cfg.mesh_ap.max_connection = CONFIG_SN_MESH_AP_CONNECTIONS;
 	cfg.mesh_ap.nonmesh_max_connection = 0;
 	ESP_ERROR_CHECK(esp_mesh_set_config(&cfg));
+	mesh_parent_tune();
 	ESP_ERROR_CHECK(esp_mesh_start());
+	mesh_log_bw();
 
 	xTaskCreate(led_task, "led", 2048, NULL, 2, NULL);
 	if (sn_is_root) {
