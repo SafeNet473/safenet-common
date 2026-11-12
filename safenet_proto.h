@@ -106,7 +106,15 @@ typedef struct __attribute__((packed)) {
 	uint16_t event_seq; /* latest seen; a change means a new alert (e.g. a fall) */
 	uint8_t  flags;     /* SN_WEAR_F_* of the latest advertisement. Anchors from
 			     * before 2026-11-05 send the 6 bytes above only. */
+	/* Battery (sn_batt_t, below) from the latest advertisement that carried
+	 * one; batt_pct = SN_BATT_PCT_UNKNOWN when none did. Anchors from before
+	 * 2026-11-12 send the 7 bytes above only. */
+	uint8_t  batt_pct;
+	uint8_t  batt_state;
+	uint8_t  batt_vbat20;
 } sn_sighting_t;
+#define SN_SIGHTING_LEN_V1 6 /* up to event_seq */
+#define SN_SIGHTING_LEN_V2 7 /* + flags */
 
 /* SN_T_NRF_STATUS payload. src_id is the anchor ID, which is how the ESP
  * learns it even when no wearable is around. The ESP keeps the last one and
@@ -279,6 +287,34 @@ typedef struct __attribute__((packed)) {
 #define SN_WEAR_F_WORN   0x80 /* the touch sensor is touched: worn */
 #define SN_WEAR_F_MASK   (SN_WEAR_F_TOUCH | SN_WEAR_F_WORN)
 
+/* Wearable battery: a second AD structure in the same advertisement, Service
+ * Data with the Bluetooth Battery Service UUID 0x180F, so its first byte is
+ * the standard battery level. It is separate from sn_adv_t because anchors
+ * from before 2026-11-12 accept only an 8-byte sn_adv_t and stop parsing at
+ * it, so they never see this one. Wearables without a battery monitor (the
+ * breadboard Pro Micro) leave it out. Anchors copy it into sn_sighting_t. */
+#define SN_BATT_UUID16      0x180F
+#define SN_BATT_PCT_UNKNOWN 0xFF
+
+enum sn_batt_state {
+	SN_BATT_ST_UNKNOWN     = 0, /* no charger status */
+	SN_BATT_ST_DISCHARGING = 1, /* on battery, no USB */
+	SN_BATT_ST_CHARGING    = 2,
+	SN_BATT_ST_FULL        = 3, /* USB in, charge complete */
+	SN_BATT_ST_FAULT       = 4, /* USB in, charger fault (TS, OVP, safety timer...) */
+};
+
+typedef struct __attribute__((packed)) {
+	uint8_t pct;    /* 0-100 from the resting-voltage curve; reads high while charging */
+	uint8_t state;  /* enum sn_batt_state */
+	uint8_t vbat20; /* battery voltage in 20 mV steps (0-5.10 V); 0 = unknown */
+} sn_batt_t;
+
+typedef struct __attribute__((packed)) {
+	uint16_t  uuid; /* SN_BATT_UUID16, little-endian */
+	sn_batt_t batt;
+} sn_batt_ad_t;
+
 #ifdef __cplusplus
 #define SN_STATIC_ASSERT static_assert
 #else
@@ -290,7 +326,8 @@ SN_STATIC_ASSERT(sizeof(sn_adv_t) == 8, "sn_adv_t must be 8 bytes");
 SN_STATIC_ASSERT(sizeof(sn_alert_t) == 5, "sn_alert_t must be 5 bytes");
 SN_STATIC_ASSERT(sizeof(sn_hello_t) == 18, "sn_hello_t must be 18 bytes");
 SN_STATIC_ASSERT(offsetof(sn_hello_t, parent) == SN_HELLO_V1_SIZE, "parent[] follows the v1 fields");
-SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 7, "sn_sighting_t must be 7 bytes");
+SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 10, "sn_sighting_t must be 10 bytes");
+SN_STATIC_ASSERT(sizeof(sn_batt_ad_t) == 5, "sn_batt_ad_t must be 5 bytes");
 SN_STATIC_ASSERT(sizeof(sn_nrf_status_t) == 8, "sn_nrf_status_t must be 8 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_open_t) == 10, "sn_voice_open_t must be 10 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_data_t) == 5, "sn_voice_data_t must be 5 bytes");
