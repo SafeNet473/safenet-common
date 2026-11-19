@@ -54,9 +54,11 @@ static inline size_t sn_cobs_encode(const uint8_t *in, size_t n, uint8_t *out)
 	return o;
 }
 
-/* in excludes the 0x00 delimiter. Returns decoded length, 0 if malformed.
- * out needs n bytes. */
-static inline size_t sn_cobs_decode(const uint8_t *in, size_t n, uint8_t *out)
+/* in excludes the 0x00 delimiter. Returns decoded length, 0 if malformed or if
+ * the decoded data would not fit in out_max bytes (out is never written past
+ * out_max). Decoded data can be longer than n: a run of 0x01 bytes decodes to
+ * one zero each, so n bytes can give n - 1 bytes. */
+static inline size_t sn_cobs_decode(const uint8_t *in, size_t n, uint8_t *out, size_t out_max)
 {
 	size_t i = 0, o = 0;
 
@@ -67,12 +69,15 @@ static inline size_t sn_cobs_decode(const uint8_t *in, size_t n, uint8_t *out)
 			return 0;
 		}
 		for (uint8_t k = 1; k < code; k++) {
-			if (i >= n || in[i] == 0) {
+			if (i >= n || in[i] == 0 || o >= out_max) {
 				return 0;
 			}
 			out[o++] = in[i++];
 		}
 		if (code != 0xFF && i < n) {
+			if (o >= out_max) {
+				return 0;
+			}
 			out[o++] = 0;
 		}
 	}
@@ -109,7 +114,7 @@ static inline size_t sn_link_unpack(const uint8_t *in, size_t n, uint8_t *out)
 		return 0;
 	}
 
-	size_t len = sn_cobs_decode(in, n, out);
+	size_t len = sn_cobs_decode(in, n, out, SN_LINK_MAX_BODY + 2);
 
 	if (len < 3) {
 		return 0;
