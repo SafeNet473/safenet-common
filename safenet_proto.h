@@ -125,7 +125,13 @@ typedef struct __attribute__((packed)) {
 	uint32_t uptime_s;
 	uint16_t adv_heard;    /* SafeNet advertisements accepted (wraps) */
 	uint16_t link_dropped; /* frames dropped because the UART queue was full (wraps) */
+	/* Added 2026-11-17: the nRF's provisioned company ID, 0 = not provisioned
+	 * (sn_prov/sn_prov_proto.h). The ESP adopts it, so provisioning an anchor's
+	 * nRF also sets its ESP (the Argon's ESP32 has no USB of its own). ESPs
+	 * from before ignore the longer frame; new ESPs accept the 8-byte one. */
+	uint16_t company;
 } sn_nrf_status_t;
+#define SN_NRF_STATUS_LEN_V1 8 /* before company */
 
 /* ---- Voice call ----------------------------------------------------------
  * LC3 and AES-128-CCM exist only at the ends (Pi and wearable). Anchors and the
@@ -328,7 +334,7 @@ SN_STATIC_ASSERT(sizeof(sn_hello_t) == 18, "sn_hello_t must be 18 bytes");
 SN_STATIC_ASSERT(offsetof(sn_hello_t, parent) == SN_HELLO_V1_SIZE, "parent[] follows the v1 fields");
 SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 10, "sn_sighting_t must be 10 bytes");
 SN_STATIC_ASSERT(sizeof(sn_batt_ad_t) == 5, "sn_batt_ad_t must be 5 bytes");
-SN_STATIC_ASSERT(sizeof(sn_nrf_status_t) == 8, "sn_nrf_status_t must be 8 bytes");
+SN_STATIC_ASSERT(sizeof(sn_nrf_status_t) == 10, "sn_nrf_status_t must be 10 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_open_t) == 10, "sn_voice_open_t must be 10 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_data_t) == 5, "sn_voice_data_t must be 5 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_close_t) == 2, "sn_voice_close_t must be 2 bytes");

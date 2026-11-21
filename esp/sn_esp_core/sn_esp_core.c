@@ -1,7 +1,8 @@
 /*
  * SafeNet ESP: one image for every ESP32.
  *
- * The board whose STA MAC equals CONFIG_SN_ROOT_MAC is the fixed mesh root
+ * Role and mesh ID come from provisioning (sn_prov_esp.c). Unprovisioned,
+ * the board whose STA MAC equals CONFIG_SN_ROOT_MAC is the fixed mesh root
  * and sits on the PC's USB (root.c). Every other board is an anchor: it reads
  * SafeNet frames from its nRF over UART2 and forwards them to the root
  * (anchor.c). The mesh setup is mesh_bench's (Test 2): fixed root, no router,
@@ -14,6 +15,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <inttypes.h>
+#include "sn_prov_esp.h"
+#include "sn_prov/sn_prov_proto.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
@@ -31,7 +34,6 @@
 
 static const char *TAG = "safenet";
 
-static const uint8_t MESH_ID[6] = { 0x5a, 0xfe, 0x4e, 0x70, 0x00, CONFIG_SN_MESH_ID_LAST };
 #define LED_GPIO  GPIO_NUM_2
 #define LED_TICK_MS 25
 
@@ -220,17 +222,7 @@ static void mesh_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 
 void app_main(void)
 {
-	uint8_t me[6], root[6];
-
-	ESP_ERROR_CHECK(esp_read_mac(me, ESP_MAC_WIFI_STA));
-	if (!parse_mac(CONFIG_SN_ROOT_MAC, root)) {
-		ESP_LOGE(TAG, "bad CONFIG_SN_ROOT_MAC \"%s\"", CONFIG_SN_ROOT_MAC);
-		abort();
-	}
-	sn_is_root = memcmp(me, root, 6) == 0;
-	ESP_LOGI(TAG, "STA MAC " MACSTR " -> role %s, channel %d",
-		 MAC2STR(me), sn_is_root ? "ROOT" : "ANCHOR", CONFIG_SN_MESH_CHANNEL);
-
+	uint8_t me[6], root[6], mesh_id[6];
 	esp_err_t err = nvs_flash_init();
 
 	if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -238,6 +230,25 @@ void app_main(void)
 		err = nvs_flash_init();
 	}
 	ESP_ERROR_CHECK(err);
+
+	/* Role and mesh: as provisioned by the totem (sn_prov_esp.c), else the
+	 * bench rules (CONFIG_SN_ROOT_MAC, CONFIG_SN_MESH_ID_LAST). */
+	sn_prov_esp_load();
+	ESP_ERROR_CHECK(esp_read_mac(me, ESP_MAC_WIFI_STA));
+	if (sn_prov_esp_provisioned()) {
+		sn_is_root = sn_prov_esp_role() == SN_ROLE_ROOT;
+	} else {
+		if (!parse_mac(CONFIG_SN_ROOT_MAC, root)) {
+			ESP_LOGE(TAG, "bad CONFIG_SN_ROOT_MAC \"%s\"", CONFIG_SN_ROOT_MAC);
+			abort();
+		}
+		sn_is_root = memcmp(me, root, 6) == 0;
+	}
+	sn_prov_esp_mesh_id(mesh_id);
+	/* "-> role ROOT" is what the dashboard counts root reboots by: keep it. */
+	ESP_LOGI(TAG, "STA MAC " MACSTR " -> role %s, channel %d, company 0x%04x%s",
+		 MAC2STR(me), sn_is_root ? "ROOT" : "ANCHOR", CONFIG_SN_MESH_CHANNEL,
+		 sn_prov_esp_company(), sn_prov_esp_provisioned() ? "" : " (not provisioned)");
 	ESP_ERROR_CHECK(esp_netif_init());
 	ESP_ERROR_CHECK(esp_event_loop_create_default());
 
@@ -267,7 +278,7 @@ void app_main(void)
 
 	mesh_cfg_t cfg = MESH_INIT_CONFIG_DEFAULT();
 
-	memcpy(cfg.mesh_id.addr, MESH_ID, 6);
+	memcpy(cfg.mesh_id.addr, mesh_id, 6);
 	cfg.channel = CONFIG_SN_MESH_CHANNEL;
 	cfg.allow_channel_switch = false;
 	/* No router exists; the SSID is a placeholder the root never joins. */
