@@ -1,4 +1,5 @@
 /* SafeNet provisioning on the ESP32: role (root/anchor) and company ID in NVS.
+ * The role must match the image (sn_image_is_root): SET refuses the other one.
  * See sn_prov/sn_prov_proto.h.
  *
  * How a board gets them:
@@ -8,8 +9,8 @@
  *           provisioned company ID. The Argon's ESP32 has no USB, so this is
  *           the only way in; a DevKit anchor also takes console commands.
  *
- * Unprovisioned boards keep the old rules: root = CONFIG_SN_ROOT_MAC, mesh ID
- * ending in CONFIG_SN_MESH_ID_LAST. */
+ * Unprovisioned boards keep the build's mesh ID, ending in
+ * CONFIG_SN_MESH_ID_LAST. */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>

@@ -1,5 +1,5 @@
 #pragma once
-/* ESP-WIFI-MESH for both roles: tree, fixed root (CONFIG_SN_ROOT_MAC), no
+/* ESP-WIFI-MESH for both roles: tree, fixed root (the root image), no
  * router, fixed channel. Bodies on the mesh are SafeNet bodies
  * (sn_hdr_t + payload) sent as MESH_PROTO_BIN.
  *
@@ -23,7 +23,7 @@
 #define SN_SETTLE_US (5 * 1000000LL)
 #define SN_MESH_UP_DEPTH 16
 
-/* Role from the STA MAC; brings up Wi-Fi and the mesh. Call once from app_main. */
+/* Role from the image; brings up Wi-Fi and the mesh. Call once from app_main. */
 void sn_mesh_start(void);
 bool sn_mesh_is_root(void);
 

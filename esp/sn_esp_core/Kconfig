@@ -1,8 +1,4 @@
-menu "SafeNet ESP (anchor / root)"
-
-config SN_ROOT_MAC
-    string "STA MAC of the root (all other boards are anchors)"
-    default "20:50:0d:d9:d3:90"
+menu "SafeNet ESP mesh (shared by the root and anchor images)"
 
 config SN_MESH_CHANNEL
     int "Wi-Fi channel (fixed, no channel switching)"
@@ -81,89 +77,5 @@ config SN_MESH_SWITCH_RSSI
     depends on SN_MESH_SWITCH_PARENT
     range -120 -40
     default -78
-
-config ANCHOR_UART_BAUD
-    int "UART baud rate to the nRF"
-    default 1000000
-
-config ANCHOR_UART_TX_GPIO
-    int "UART2 TX GPIO (to nRF P0.08)"
-    default 17
-
-config ANCHOR_UART_RX_GPIO
-    int "UART2 RX GPIO (from nRF P0.06)"
-    default 16
-
-config SN_PI_LINK_CONSOLE
-    bool "Root: Pi link shares the console USB (UART0)"
-    default y
-    help
-        Voice frames go over the root's USB console (CP2102) together with
-        the text log, so the Pi needs no second USB-UART. Frames are sent as
-        0x00 <cobs> 0x00; text never holds a 0x00. Off: frames on UART1 at
-        SN_PI_UART_BAUD (the FTDI wiring).
-
-config SN_PI_CONSOLE_BAUD
-    int "Root: console UART0 baud once the root is running"
-    depends on SN_PI_LINK_CONSOLE
-    default 921600
-    help
-        The root switches UART0 to this rate at start. The ROM and boot
-        log before that stay at CONFIG_ESP_CONSOLE_UART_BAUDRATE (115200).
-        Anchors don't change rate.
-
-config SN_PI_UART_TX_GPIO
-    int "Root: UART1 TX GPIO, to the Pi's RXD"
-    default 25
-
-config SN_PI_UART_RX_GPIO
-    int "Root: UART1 RX GPIO, from the Pi's TXD"
-    default 26
-
-config SN_PI_UART_BAUD
-    int "Root: UART1 baud rate to the Pi"
-    default 921600
-    help
-        At 1 Mbaud from an FT232R, about 1.5% of frames into the root
-        failed their CRC (2026-11-05).
-
-config SN_CALLS
-    bool "Root: voice calls (sn_calls)"
-    depends on !SN_VOICE_TEST
-    default y
-    help
-        Alerts become calls: picks and probes an anchor, goes live at the end
-        of the grace period, moves a failing call to another anchor. The Pi
-        (UART1) gets the audio.
-
-config SN_VOICE_TEST
-    bool "Test only: root measures the voice path to each anchor"
-    default n
-    help
-        The root opens a stream to the first anchors it hears and sends probe
-        frames at the call rate. Anchors must run SN_VOICE_LOOPBACK on the nRF.
-
-config SN_VOICE_TEST_WEARABLE
-    int "Test: the wearable to call (64-254)"
-    depends on SN_VOICE_TEST
-    range 64 254
-    default 64
-
-config SN_VOICE_TEST_OPEN_ON_HELLO
-    bool "Test: open streams as soon as an anchor is heard, without an alert"
-    depends on SN_VOICE_TEST
-    default n
-    help
-        For SN_VOICE_LOOPBACK anchors, which never relay alerts.
-
-config SN_VOICE_TEST_DOWN_BATCH
-    int "Test: frames per downlink mesh packet"
-    range 1 5
-    default 2
-
-config SN_VOICE_TEST_UP_BATCH
-    int "Test: frames per uplink mesh packet"
-    range 1 5
-    default 2
 
 endmenu

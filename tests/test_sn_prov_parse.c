@@ -1,4 +1,4 @@
-/* Host test:  cc -std=c11 -Wall -Wextra -o t test_sn_prov_parse.c sn_prov_parse.c && ./t */
+/* Host test: tests/run.sh (or cc -std=c11 -Wall -Wextra -Isn_prov tests/test_sn_prov_parse.c sn_prov/sn_prov_parse.c) */
 #include <stdio.h>
 #include <string.h>
 #include "sn_prov_proto.h"

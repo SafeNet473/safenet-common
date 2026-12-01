@@ -1,5 +1,5 @@
 #pragma once
-/* Shared state between the mesh core (main.c) and the two roles. */
+/* Shared state between the mesh core (sn_esp_core.c) and the role's image. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -15,6 +15,9 @@ extern volatile int sn_child_count;
 
 void sn_led_flicker(void);
 
-void anchor_start(void); /* UART from the nRF <-> mesh <-> root */
-void anchor_nrf_send(const void *body, size_t n); /* frames and queues one body to the nRF */
-void root_start(void);   /* mesh -> wearable table -> USB console */
+/* Defined by the image, not here: the root project (safenet-root) sets
+ * sn_image_is_root = true, the anchor's ESP project (safenet-anchor/esp)
+ * false. sn_image_start() is the role's start, called last in app_main once
+ * the mesh is up. */
+extern const bool sn_image_is_root;
+void sn_image_start(void);

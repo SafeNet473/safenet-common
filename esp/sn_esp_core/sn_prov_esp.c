@@ -45,7 +45,7 @@ void sn_prov_esp_load(void)
 	} else {
 		role = SN_ROLE_UNSET;
 		company = 0;
-		ESP_LOGW(TAG, "not provisioned: role from CONFIG_SN_ROOT_MAC, default mesh ID");
+		ESP_LOGW(TAG, "not provisioned: build's mesh ID (CONFIG_SN_MESH_ID_LAST)");
 	}
 }
 
@@ -139,6 +139,12 @@ bool sn_prov_esp_line(const char *line)
 		why = sn_prov_check_set(&c, SN_ROLE_ROOT); /* the ESP32 rules */
 		if (why) {
 			printf("SN-ERR %s\n", why);
+			return true;
+		}
+		if ((c.role == SN_ROLE_ROOT) != sn_image_is_root) {
+			/* The role is the image's: a root needs the root image. */
+			printf("SN-ERR this ESP32 runs the %s image, flash the %s image\n",
+			       sn_image_is_root ? "root" : "anchor", sn_prov_role_name(c.role));
 			return true;
 		}
 		err = save((uint8_t)c.role, (uint16_t)c.company);

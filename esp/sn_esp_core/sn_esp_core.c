@@ -1,12 +1,12 @@
 /*
- * SafeNet ESP: one image for every ESP32.
+ * SafeNet ESP core: Wi-Fi mesh, LED and app_main, shared by both ESP images.
  *
- * Role and mesh ID come from provisioning (sn_prov_esp.c). Unprovisioned,
- * the board whose STA MAC equals CONFIG_SN_ROOT_MAC is the fixed mesh root
- * and sits on the PC's USB (root.c). Every other board is an anchor: it reads
- * SafeNet frames from its nRF over UART2 and forwards them to the root
- * (anchor.c). The mesh setup is mesh_bench's (Test 2): fixed root, no router,
- * fixed channel, here with a separate mesh ID so old bench boards stay out.
+ * The image decides the role (sn_image_is_root): safenet-root builds the fixed
+ * mesh root that sits on the Pi's USB, safenet-anchor/esp builds the anchor
+ * that reads SafeNet frames from its nRF over UART2 and forwards them to the
+ * root. The mesh ID comes from provisioning (sn_prov_esp.c), else the build's
+ * CONFIG_SN_MESH_ID_LAST. The mesh setup is mesh_bench's (Test 2): fixed root,
+ * no router, fixed channel.
  *
  * LED (GPIO2): root   — solid with >= 1 anchor connected, slow blink without.
  *              anchor — solid when joined, fast blink while searching;
@@ -68,12 +68,6 @@ static void led_task(void *arg)
 		gpio_set_level(LED_GPIO, level);
 		vTaskDelay(pdMS_TO_TICKS(LED_TICK_MS));
 	}
-}
-
-static bool parse_mac(const char *s, uint8_t mac[6])
-{
-	return sscanf(s, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
-		      &mac[0], &mac[1], &mac[2], &mac[3], &mac[4], &mac[5]) == 6;
 }
 
 static const char *bw_name(wifi_interface_t ifx)
@@ -222,7 +216,7 @@ static void mesh_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 
 void app_main(void)
 {
-	uint8_t me[6], root[6], mesh_id[6];
+	uint8_t me[6], mesh_id[6];
 	esp_err_t err = nvs_flash_init();
 
 	if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -231,18 +225,16 @@ void app_main(void)
 	}
 	ESP_ERROR_CHECK(err);
 
-	/* Role and mesh: as provisioned by the totem (sn_prov_esp.c), else the
-	 * bench rules (CONFIG_SN_ROOT_MAC, CONFIG_SN_MESH_ID_LAST). */
+	/* Role: the image's. Mesh ID: as provisioned by the totem
+	 * (sn_prov_esp.c), else CONFIG_SN_MESH_ID_LAST. */
 	sn_prov_esp_load();
 	ESP_ERROR_CHECK(esp_read_mac(me, ESP_MAC_WIFI_STA));
-	if (sn_prov_esp_provisioned()) {
-		sn_is_root = sn_prov_esp_role() == SN_ROLE_ROOT;
-	} else {
-		if (!parse_mac(CONFIG_SN_ROOT_MAC, root)) {
-			ESP_LOGE(TAG, "bad CONFIG_SN_ROOT_MAC \"%s\"", CONFIG_SN_ROOT_MAC);
-			abort();
-		}
-		sn_is_root = memcmp(me, root, 6) == 0;
+	sn_is_root = sn_image_is_root;
+	if (sn_prov_esp_provisioned() && (sn_prov_esp_role() == SN_ROLE_ROOT) != sn_is_root) {
+		ESP_LOGE(TAG, "provisioned as %s but this is the %s image: running as %s; "
+			 "flash the %s image", sn_prov_role_name(sn_prov_esp_role()),
+			 sn_is_root ? "root" : "anchor", sn_is_root ? "root" : "anchor",
+			 sn_prov_role_name(sn_prov_esp_role()));
 	}
 	sn_prov_esp_mesh_id(mesh_id);
 	/* "-> role ROOT" is what the dashboard counts root reboots by: keep it. */
@@ -297,9 +289,5 @@ void app_main(void)
 	mesh_log_bw();
 
 	xTaskCreate(led_task, "led", 2048, NULL, 2, NULL);
-	if (sn_is_root) {
-		root_start();
-	} else {
-		anchor_start();
-	}
+	sn_image_start();
 }
