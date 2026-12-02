@@ -9,6 +9,7 @@
 #include <zephyr/sys/printk.h>
 #include <zephyr/sys/reboot.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/logging/log_ctrl.h>
 
 #include "safenet_proto.h"
 #include "sn_prov.h"
@@ -136,8 +137,24 @@ static void reply_identity(void)
 	       CONFIG_BOARD, hex);
 }
 
+/* With CONFIG_LOG_PRINTK in deferred mode, printk goes through the log thread,
+ * which may sleep for up to CONFIG_LOG_PROCESS_THREAD_SLEEP_MS (1 s) before
+ * sending it: wake it so replies leave at once. */
+static void reply_now(void)
+{
+#if defined(CONFIG_LOG_PRINTK) && defined(CONFIG_LOG_MODE_DEFERRED)
+	log_thread_trigger();
+#endif
+}
+
 static void reboot_soon(void)
 {
+	/* Wait until the reply has been handed to the console, or it is lost in
+	 * the reboot (the totem then never saw SN-OK, 2026-12-02). */
+	reply_now();
+	for (int i = 0; i < 200 && log_data_pending(); i++) {
+		k_msleep(10);
+	}
 	k_msleep(300); /* let the reply leave the USB console */
 	sys_reboot(SYS_REBOOT_COLD);
 }
@@ -154,14 +171,17 @@ static void handle_line(const char *line)
 		return;
 	case SN_CMD_QUERY:
 		reply_identity();
+		reply_now();
 		return;
 	case SN_CMD_BAD:
 		printk("SN-ERR %s\n", c.err);
+		reply_now();
 		return;
 	case SN_CMD_SET: {
 		why = sn_prov_check_set(&c, MY_ROLE);
 		if (why) {
 			printk("SN-ERR %s\n", why);
+			reply_now();
 			return;
 		}
 		uint16_t co = (uint16_t)c.company;
@@ -178,6 +198,7 @@ static void handle_line(const char *line)
 		memset(&c, 0, sizeof(c)); /* don't leave the key on the stack */
 		if (err) {
 			printk("SN-ERR flash write %d\n", err);
+			reply_now();
 			return;
 		}
 		printk("SN-OK set company=0x%04x id=%u, rebooting\n", co, id);
@@ -196,11 +217,13 @@ static void handle_line(const char *line)
 		/* Adafruit UF2 bootloader (Pro Micro / nice!nano / Argon): GPREGRET
 		 * 0x57 means stay in the bootloader's drive mode. */
 		printk("SN-OK bootloader\n");
+		reply_now();
 		k_msleep(300);
 		NRF_POWER->GPREGRET = 0x57;
 		sys_reboot(SYS_REBOOT_WARM);
 #else
 		printk("SN-ERR no UF2 bootloader on this board: program it over SWD\n");
+		reply_now();
 #endif
 		return;
 	}
