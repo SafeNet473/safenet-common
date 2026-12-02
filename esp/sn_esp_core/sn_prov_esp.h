@@ -6,8 +6,9 @@
  *   root    the totem sends "SN SET company=<c> role=root" on its USB console
  *           (through the Pi link's line callback, sn_calls_root.c)
  *   anchor  from its own nRF: every SN_T_NRF_STATUS carries the nRF's
- *           provisioned company ID. The Argon's ESP32 has no USB, so this is
- *           the only way in; a DevKit anchor also takes console commands.
+ *           provisioned company ID. The Argon's ESP32 has no USB: the host
+ *           reaches it through the nRF ("SN ESP ...", SN_T_PROV frames); a
+ *           DevKit anchor also takes console commands.
  *
  * Unprovisioned boards keep the build's mesh ID, ending in
  * CONFIG_SN_MESH_ID_LAST. */
@@ -25,8 +26,15 @@ uint16_t sn_prov_esp_company(void);  /* 0 when not provisioned */
 /* Mesh ID: one per company, so two customers' meshes never join. */
 void sn_prov_esp_mesh_id(uint8_t id[6]);
 
-/* One console line. True if it was a provisioning command (handled). */
+/* One console line. True if it was a provisioning command (handled); the
+ * reply goes to stdout. */
 bool sn_prov_esp_line(const char *line);
+
+/* Same, with the reply line (no newline) handed to out instead: an Argon's
+ * anchor sends it back to its nRF as an SN_T_PROV frame. out must have sent
+ * it by the time it returns: SET and ERASE reboot about 300 ms later. */
+typedef void (*sn_prov_out_fn)(const char *line);
+bool sn_prov_esp_line_to(const char *line, sn_prov_out_fn out);
 
 /* Anchor without a console reader of its own: reads UART0 lines. No-op when
  * the console is off (Argon, CONFIG_ESP_CONSOLE_NONE). */

@@ -1,4 +1,5 @@
 /* SafeNet provisioning on the ESP32. See sn_prov_esp.h. */
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -6,6 +7,7 @@
 #include "freertos/task.h"
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "esp_mesh.h"
 #include "esp_mac.h"
 #include "esp_system.h"
 #include "nvs.h"
@@ -103,20 +105,40 @@ static void reboot_soon(void)
 	esp_restart();
 }
 
-static void reply_identity(void)
+static void to_stdout(const char *line)
 {
-	uint8_t mac[6];
-
-	esp_read_mac(mac, ESP_MAC_WIFI_STA);
-	/* Reports the role this board runs now (provisioned or by the MAC rule). */
-	printf("SN-PROV v=%d kind=esp32 role=%s company=0x%04x id=0 key=0 prov=%d fw=%s "
-	       "board=esp32 uid=%02x%02x%02x%02x%02x%02x\n",
-	       SN_PROV_VERSION, sn_is_root ? "root" : "anchor", company, sn_prov_esp_provisioned(),
-	       SN_FW_VERSION, MAC2STR(mac));
+	printf("%s\n", line);
 	fflush(stdout);
 }
 
-bool sn_prov_esp_line(const char *line)
+static void reply(sn_prov_out_fn out, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void reply(sn_prov_out_fn out, const char *fmt, ...)
+{
+	char line[SN_PROV_LINE_MAX + 1];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(line, sizeof(line), fmt, ap);
+	va_end(ap);
+	out(line);
+}
+
+static void reply_identity(sn_prov_out_fn out)
+{
+	uint8_t mac[6];
+	/* Mesh layer: 1 = the root; 0 = an anchor that hasn't joined (wrong
+	 * company for this site's root, or no root in range). */
+	int layer = sn_is_root ? 1 : (sn_parent_ok ? esp_mesh_get_layer() : 0);
+
+	esp_read_mac(mac, ESP_MAC_WIFI_STA);
+	/* Reports the role this board runs now (provisioned or by the MAC rule). */
+	reply(out, "SN-PROV v=%d kind=esp32 role=%s company=0x%04x id=0 key=0 prov=%d fw=%s "
+	      "board=esp32 uid=%02x%02x%02x%02x%02x%02x mesh=%d",
+	      SN_PROV_VERSION, sn_is_root ? "root" : "anchor", company, sn_prov_esp_provisioned(),
+	      SN_FW_VERSION, MAC2STR(mac), layer < 0 ? 0 : layer);
+}
+
+bool sn_prov_esp_line_to(const char *line, sn_prov_out_fn out)
 {
 	struct sn_prov_cmd c;
 	const char *why;
@@ -127,33 +149,36 @@ bool sn_prov_esp_line(const char *line)
 	case SN_CMD_NONE:
 		return false;
 	case SN_CMD_QUERY:
-		reply_identity();
+		reply_identity(out);
 		return true;
 	case SN_CMD_BAD:
-		printf("SN-ERR %s\n", c.err);
+		reply(out, "SN-ERR %s", c.err);
 		return true;
 	case SN_CMD_BOOT:
-		printf("SN-ERR the ESP32 is flashed with esptool, no BOOT\n");
+		reply(out, "SN-ERR the ESP32 is flashed with esptool, no BOOT");
+		return true;
+	case SN_CMD_ESP:
+		reply(out, "SN-ERR this is the ESP32: send SN? or SN SET ... here");
 		return true;
 	case SN_CMD_SET:
 		why = sn_prov_check_set(&c, SN_ROLE_ROOT); /* the ESP32 rules */
 		if (why) {
-			printf("SN-ERR %s\n", why);
+			reply(out, "SN-ERR %s", why);
 			return true;
 		}
 		if ((c.role == SN_ROLE_ROOT) != sn_image_is_root) {
 			/* The role is the image's: a root needs the root image. */
-			printf("SN-ERR this ESP32 runs the %s image, flash the %s image\n",
-			       sn_image_is_root ? "root" : "anchor", sn_prov_role_name(c.role));
+			reply(out, "SN-ERR this ESP32 runs the %s image, flash the %s image",
+			      sn_image_is_root ? "root" : "anchor", sn_prov_role_name(c.role));
 			return true;
 		}
 		err = save((uint8_t)c.role, (uint16_t)c.company);
 		if (err != ESP_OK) {
-			printf("SN-ERR nvs %s\n", esp_err_to_name(err));
+			reply(out, "SN-ERR nvs %s", esp_err_to_name(err));
 			return true;
 		}
-		printf("SN-OK set company=0x%04lx role=%s, rebooting\n", (unsigned long)c.company,
-		       sn_prov_role_name(c.role));
+		reply(out, "SN-OK set company=0x%04lx role=%s, rebooting", (unsigned long)c.company,
+		      sn_prov_role_name(c.role));
 		reboot_soon();
 		return true;
 	case SN_CMD_ERASE: {
@@ -164,12 +189,17 @@ bool sn_prov_esp_line(const char *line)
 			nvs_commit(h);
 			nvs_close(h);
 		}
-		printf("SN-OK erased, rebooting\n");
+		reply(out, "SN-OK erased, rebooting");
 		reboot_soon();
 		return true;
 	}
 	}
 	return false;
+}
+
+bool sn_prov_esp_line(const char *line)
+{
+	return sn_prov_esp_line_to(line, to_stdout);
 }
 
 void sn_prov_esp_from_nrf(uint16_t c)

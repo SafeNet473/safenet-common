@@ -54,6 +54,26 @@ int main(void)
 	sn_prov_parse("SN SET company=7 role=root id=3", &c); CHECK(sn_prov_check_set(&c, SN_ROLE_ROOT) != NULL);
 	sn_prov_parse("SN SET company=7", &c);              CHECK(sn_prov_check_set(&c, SN_ROLE_ROOT) != NULL);
 
+	/* SN ESP: forwarded to an anchor's ESP32 */
+	sn_prov_parse("SN ESP?", &c);           CHECK(c.kind == SN_CMD_ESP && strcmp(c.fwd, "SN?") == 0);
+	sn_prov_parse("SN ESP?\r\n", &c);       CHECK(c.kind == SN_CMD_ESP && strcmp(c.fwd, "SN?") == 0);
+	sn_prov_parse("SN ESP ERASE\r", &c);    CHECK(c.kind == SN_CMD_ESP && strcmp(c.fwd, "SN ERASE") == 0);
+	sn_prov_parse("SN ESP SET company=0xFFFE role=anchor", &c);
+	CHECK(c.kind == SN_CMD_ESP && strcmp(c.fwd, "SN SET company=0xFFFE role=anchor") == 0);
+	sn_prov_parse("SN  ESP   SET company=7 role=anchor  \n", &c);
+	CHECK(c.kind == SN_CMD_ESP && strcmp(c.fwd, "SN SET company=7 role=anchor") == 0);
+	sn_prov_parse("SN ESP ?", &c);          CHECK(c.kind == SN_CMD_BAD); /* "SN ?" isn't a command */
+	sn_prov_parse("SN ESP", &c);            CHECK(c.kind == SN_CMD_BAD && c.err);
+	sn_prov_parse("SN ESP? now", &c);       CHECK(c.kind == SN_CMD_BAD);
+	sn_prov_parse("SN ESP BOOT", &c);       CHECK(c.kind == SN_CMD_BAD); /* flashed with esptool */
+	sn_prov_parse("SN ESP ESP?", &c);       CHECK(c.kind == SN_CMD_BAD && c.fwd[0] == 0);
+	sn_prov_parse("SN ESP SET company=5 colour=red", &c); CHECK(c.kind == SN_CMD_BAD && c.err);
+	sn_prov_parse("SN ESPX", &c);           CHECK(c.kind == SN_CMD_BAD);
+	sn_prov_parse("SN ESP SET company=7 role=anchor xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", &c);
+	CHECK(c.kind == SN_CMD_BAD);
+	sn_prov_parse("SN ESP SET company=7 role=anchor", &c); /* the ESP32 still checks the rest */
+	CHECK(c.kind == SN_CMD_ESP);
+
 	/* ranges and junk */
 	sn_prov_parse("SN SET company=0 id=3", &c);        CHECK(sn_prov_check_set(&c, SN_ROLE_ANCHOR) != NULL);
 	sn_prov_parse("SN SET company=0xFFFF id=3", &c);   CHECK(sn_prov_check_set(&c, SN_ROLE_ANCHOR) != NULL);

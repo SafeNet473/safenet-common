@@ -9,6 +9,7 @@
 #define SN_PROV_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* Loads the stored identity. Idempotent; every getter calls it. Safe before
@@ -26,5 +27,14 @@ bool sn_prov_voice_key(uint8_t key[16]);
  * command. A line that starts with 'S' is collected and run as a provisioning
  * command on Enter; while that happens this returns true (the key is ours). */
 bool sn_prov_console_char(int ch);
+
+/* Anchor with an ESP32 on its UART (the Argon): "SN ESP ..." lines go to it.
+ * send queues one SN_T_PROV frame carrying line (n bytes, no NUL) and
+ * returns 0, or not 0 if it couldn't. Without it, "SN ESP ..." answers that
+ * there is no ESP32. Call before the console starts. */
+void sn_prov_set_esp_link(int (*send)(const char *line, size_t n));
+
+/* An SN_T_PROV frame from the ESP32: its reply, printed on the console. */
+void sn_prov_from_esp(const char *line, size_t n);
 
 #endif

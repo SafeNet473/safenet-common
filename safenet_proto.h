@@ -33,6 +33,12 @@ enum sn_type {
 	SN_T_VOICE_STATE = 11, /* anchor nRF -> root on every change and every SN_VOICE_STATE_MS: sn_voice_state_t */
 	SN_T_VOICE_UP    = 12, /* anchor nRF -> root: sn_voice_data_t + frames, not de-duplicated */
 	SN_T_CALL_EVENT  = 13, /* root -> Pi only: sn_call_event_t */
+	/* anchor nRF <-> its own ESP only, never on the mesh: one provisioning
+	 * console line (sn_prov/sn_prov_proto.h, "SN ESP ..."), ASCII without
+	 * newline or NUL, at most SN_PROV_LINE_MAX bytes. ESPs from before
+	 * 2026-12-02 forward unknown types to the root, which only logs them
+	 * ("MSG type=14"). */
+	SN_T_PROV        = 14,
 };
 
 typedef struct __attribute__((packed)) {

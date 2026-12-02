@@ -9,7 +9,7 @@ share.
 |---|---|---|
 | `safenet_proto.h` | Wire format: every frame type and payload on BLE, UART and the mesh | all firmware, mirrored in the Pi's Python |
 | `sn_link.h` | UART framing: COBS + CRC16, `0x00` delimited | anchor nRF ↔ anchor ESP, root ↔ Pi |
-| `sn_prov/` | Provisioning line protocol (`SN?`, `SN SET …`) and its plain-C parser | nRF, ESP and the Pi's setup tool |
+| `sn_prov/` | Provisioning line protocol (`SN?`, `SN SET …`, `SN ESP …` for an anchor's ESP32 through its nRF) and its plain-C parser | nRF, ESP and the Pi's setup tool |
 | `nrf/` | Zephyr code shared by the wearable and the anchor nRF: TX power, provisioning storage | safenet-wearable, safenet-anchor/nrf |
 | `esp/sn_esp_core/` | ESP-IDF component: Wi-Fi mesh, LED, `app_main`, ESP provisioning | safenet-root, safenet-anchor/esp |
 | `tests/` | Host tests (`tests/run.sh`) | — |

@@ -147,6 +147,50 @@ static void reply_now(void)
 #endif
 }
 
+/* ---- the anchor's ESP32 ("SN ESP ...") ------------------------------------ */
+static int (*esp_send)(const char *line, size_t n);
+static K_SEM_DEFINE(esp_answer, 0, 1);
+
+void sn_prov_set_esp_link(int (*send)(const char *line, size_t n))
+{
+	esp_send = send;
+}
+
+void sn_prov_from_esp(const char *line, size_t n)
+{
+	char out[SN_PROV_LINE_MAX + 1];
+	size_t k = 0;
+
+	/* One line, printable ASCII only: it goes straight to the host. */
+	for (size_t i = 0; i < n && k < SN_PROV_LINE_MAX; i++) {
+		char ch = line[i];
+
+		if (ch == '\r' || ch == '\n') {
+			continue;
+		}
+		out[k++] = (ch >= 0x20 && ch < 0x7f) ? ch : '?';
+	}
+	out[k] = '\0';
+	if (k) {
+		printk("%s\n", out);
+		reply_now();
+	}
+	k_sem_give(&esp_answer);
+}
+
+/* Sends line to the ESP32; with wait, true once it answered. */
+static bool to_esp(const char *line, bool wait)
+{
+	if (!esp_send) {
+		return false;
+	}
+	k_sem_reset(&esp_answer);
+	if (esp_send(line, strlen(line)) != 0) {
+		return false;
+	}
+	return !wait || k_sem_take(&esp_answer, K_MSEC(SN_PROV_ESP_TIMEOUT_MS)) == 0;
+}
+
 static void reboot_soon(void)
 {
 	/* Wait until the reply has been handed to the console, or it is lost in
@@ -205,7 +249,19 @@ static void handle_line(const char *line)
 		reboot_soon();
 		return;
 	}
+	case SN_CMD_ESP:
+		if (!esp_send) {
+			printk("SN-ERR no ESP32 on this board\n");
+		} else if (!to_esp(c.fwd, true)) {
+			printk("SN-ERR esp32 did not answer (firmware from before SN ESP, "
+			       "or the link is down)\n");
+		}
+		reply_now();
+		return;
 	case SN_CMD_ERASE:
+		/* The whole anchor goes back to factory: its ESP32 too. Its answer
+		 * isn't waited for (an old ESP32 never sends one). */
+		to_esp("SN ERASE", false);
 		settings_delete("snprov/company");
 		settings_delete("snprov/id");
 		settings_delete("snprov/key");

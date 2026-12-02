@@ -98,6 +98,53 @@ static size_t word_len(const char *p)
 	return n;
 }
 
+/* "ESP?" or "ESP <command>" (p, n: that first word): the line for the ESP32
+ * goes in out->fwd, checked here so a typo is refused by the nRF at once. */
+static void parse_esp(const char *p, size_t n, struct sn_prov_cmd *out)
+{
+	struct sn_prov_cmd inner;
+	const char *rest = skip_ws(p + n);
+	size_t len = strlen(rest);
+
+	while (len && (rest[len - 1] == '\r' || rest[len - 1] == '\n' || rest[len - 1] == ' ' ||
+		       rest[len - 1] == '\t')) {
+		len--;
+	}
+	out->kind = SN_CMD_BAD;
+	if (n == 4) { /* "ESP?" */
+		if (len) {
+			out->err = "ESP? takes no arguments";
+			return;
+		}
+		memcpy(out->fwd, "SN?", 4);
+		out->kind = SN_CMD_ESP;
+		return;
+	}
+	if (!len) {
+		out->err = "SN ESP needs a command: SN ESP? or SN ESP SET|ERASE ...";
+		return;
+	}
+	if (len + 4 > sizeof(out->fwd)) {
+		out->err = "ESP command too long";
+		return;
+	}
+	memcpy(out->fwd, "SN ", 3);
+	memcpy(out->fwd + 3, rest, len);
+	out->fwd[3 + len] = '\0';
+	sn_prov_parse(out->fwd, &inner);
+	if (inner.kind == SN_CMD_BAD) {
+		out->err = inner.err;
+	} else if (inner.kind != SN_CMD_SET && inner.kind != SN_CMD_ERASE &&
+		   inner.kind != SN_CMD_QUERY) {
+		out->err = "the ESP32 takes SET, ERASE or ?";
+	} else {
+		out->kind = SN_CMD_ESP;
+	}
+	if (out->kind != SN_CMD_ESP) {
+		memset(out->fwd, 0, sizeof(out->fwd));
+	}
+}
+
 void sn_prov_parse(const char *line, struct sn_prov_cmd *out)
 {
 	const char *p = skip_ws(line);
@@ -128,6 +175,10 @@ void sn_prov_parse(const char *line, struct sn_prov_cmd *out)
 		} else {
 			out->kind = SN_CMD_ERASE;
 		}
+		return;
+	}
+	if (n >= 3 && strncmp(p, "ESP", 3) == 0 && (n == 3 || (n == 4 && p[3] == '?'))) {
+		parse_esp(p, n, out);
 		return;
 	}
 	if (n == 4 && strncmp(p, "BOOT", 4) == 0) {

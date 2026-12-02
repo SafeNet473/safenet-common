@@ -29,10 +29,22 @@
  *     SN SET company=<c> role=<root|anchor>      ESP32
  *     SN ERASE                                   forget it all (back to build defaults)
  *     SN BOOT                                    UF2 boards: reboot into the UF2 drive
+ *     SN ESP?  /  SN ESP <command>               anchor nRF: run "SN?" / "SN <command>"
+ *                                                on its own ESP32 (next paragraph)
+ *
+ *   An Argon's ESP32 has no USB: its nRF passes "SN ESP ..." lines to it over
+ *   their UART (SN_T_PROV frames, safenet_proto.h) and prints the ESP32's one
+ *   reply line on its own console unchanged, so the host reads an
+ *   "SN-PROV ... kind=esp32 ..." line on the nRF's port. No reply within
+ *   SN_PROV_ESP_TIMEOUT_MS: "SN-ERR esp32 did not answer ...", which is what
+ *   ESP32 firmware from before 2026-12-02 gives. SN ERASE on an anchor nRF
+ *   also erases its ESP32. SN SET doesn't need to: the ESP32 takes the
+ *   company from the nRF's status frames (sn_nrf_status_t.company).
  *
  *   device -> host (replies start with "SN-"; log lines may interleave)
  *     SN-PROV v=2 kind=<nrf|esp32> role=<anchor|wearable|root> company=0x<hex> id=<n>
  *             key=<0|1> prov=<0|1> fw=<version> board=<CONFIG_BOARD|esp32> uid=<hex>
+ *             [mesh=<layer>]   ESP32 only: its mesh layer, 1 = the root, 0 = not joined
  *     SN-OK <what>        (SET and ERASE reboot the board about 300 ms later)
  *     SN-ERR <reason>
  *
@@ -51,6 +63,9 @@
 #define SN_PROV_COMPANY_MIN 0x0001
 #define SN_PROV_COMPANY_MAX 0xFFFE /* 0xFFFF is the unprovisioned SafeNet default */
 #define SN_PROV_KEY_LEN     16
+#define SN_PROV_LINE_MAX    160  /* an SN_T_PROV line, either way */
+#define SN_PROV_FWD_MAX     64   /* a command forwarded to the ESP32, NUL included */
+#define SN_PROV_ESP_TIMEOUT_MS 2000
 
 enum sn_prov_role {
 	SN_ROLE_UNSET = 0,
@@ -65,6 +80,7 @@ enum sn_prov_cmd_kind {
 	SN_CMD_SET,
 	SN_CMD_ERASE,
 	SN_CMD_BOOT,
+	SN_CMD_ESP, /* "SN ESP ...": fwd holds the command for the ESP32 */
 	SN_CMD_BAD, /* starts with "SN" but malformed: reply SN-ERR <err> */
 };
 
@@ -76,6 +92,7 @@ struct sn_prov_cmd {
 	bool has_key;
 	uint8_t key[SN_PROV_KEY_LEN];
 	const char *err;
+	char fwd[SN_PROV_FWD_MAX]; /* SN_CMD_ESP: "SN?", "SN SET ...", "SN ERASE" */
 };
 
 void sn_prov_parse(const char *line, struct sn_prov_cmd *out);
