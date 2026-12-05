@@ -17,6 +17,7 @@ int main(void)
 	sn_prov_parse("SN??", &c);            CHECK(c.kind == SN_CMD_NONE);
 	sn_prov_parse("", &c);                CHECK(c.kind == SN_CMD_NONE);
 	sn_prov_parse("call 64", &c);         CHECK(c.kind == SN_CMD_NONE); /* root console command */
+	sn_prov_parse("remind 64 1", &c);     CHECK(c.kind == SN_CMD_NONE); /* root console command */
 	sn_prov_parse("SNX", &c);             CHECK(c.kind == SN_CMD_NONE);
 	sn_prov_parse("SN ERASE", &c);        CHECK(c.kind == SN_CMD_ERASE);
 	sn_prov_parse("SN ERASE now", &c);    CHECK(c.kind == SN_CMD_BAD);
