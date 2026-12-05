@@ -19,7 +19,7 @@ enum sn_type {
 	SN_T_ATTACH = 1, /* anchor -> root: wearable X is connected to me */
 	SN_T_DETACH = 2, /* anchor -> root: wearable X disconnected */
 	SN_T_ALERT  = 3, /* wearable -> root, relayed by its anchor */
-	SN_T_CMD    = 4, /* root -> wearable, through its last anchor */
+	SN_T_CMD    = 4, /* root -> every anchor nRF -> wearable: sn_cmd_remind_t (reminders) */
 	SN_T_HELLO  = 5, /* anchor ESP -> root every 3 s: sn_hello_t health, not de-duplicated */
 	SN_T_SIGHTING   = 6, /* anchor nRF -> root every SN_SIGHT_WINDOW_MS, one per wearable heard */
 	SN_T_NRF_STATUS = 7, /* anchor nRF -> its ESP only, at boot and every SN_NRF_STATUS_MS */
@@ -120,9 +120,13 @@ typedef struct __attribute__((packed)) {
 	uint8_t  batt_pct;
 	uint8_t  batt_state;
 	uint8_t  batt_vbat20;
+	/* Added 2026-12-05: sn_adv_t.remind_ack of the latest advertisement (0 =
+	 * none). Anchors from before send the 10 bytes above only. */
+	uint8_t  remind_ack;
 } sn_sighting_t;
 #define SN_SIGHTING_LEN_V1 6 /* up to event_seq */
 #define SN_SIGHTING_LEN_V2 7 /* + flags */
+#define SN_SIGHTING_LEN_V3 10 /* + battery */
 
 /* SN_T_NRF_STATUS payload. src_id is the anchor ID, which is how the ESP
  * learns it even when no wearable is around. The ESP keeps the last one and
@@ -289,7 +293,11 @@ typedef struct __attribute__((packed)) {
 typedef struct __attribute__((packed)) {
 	uint16_t company;  /* SN_COMPANY_ID */
 	uint8_t  wearable_id;
-	uint16_t conn_cnt; /* value the next connection gets; persisted across reboots */
+	/* Was uint16_t conn_cnt, which nothing read (the connect-based anchors
+	 * are gone) and wearables left at 0. Since 2026-12-05: the seq of the
+	 * last reminder this wearable played (sn_cmd_remind_t), 0 = none yet. */
+	uint8_t  remind_ack;
+	uint8_t  rsv;      /* 0 */
 	uint16_t event_seq; /* bumped per fall/SOS, persisted; anchors alert on a change */
 	uint8_t  event_kind; /* low nibble: enum sn_event_kind of the latest event_seq;
 			      * top bits: SN_WEAR_F_* status of the wearable */
@@ -331,6 +339,49 @@ typedef struct __attribute__((packed)) {
 	sn_batt_t batt;
 } sn_batt_ad_t;
 
+/* ---- Reminders: root -> wearable ------------------------------------------
+ * A nurse (Pi dashboard -> root console "remind <wid> <id>") or the root's
+ * call manager (NO_VOICE) asks a wearable to play a recorded clip.
+ *
+ *   root      picks seq (1-255, never 0 and never the wearable's current
+ *             remind_ack), sends SN_T_CMD {wid, id, seq} reliably to EVERY
+ *             anchor it knows (dest_id = wid), so a wrong location costs
+ *             nothing. Acked when any SIGHTING of wid carries remind_ack ==
+ *             seq; failed after SN_REMIND_TIMEOUT_MS.
+ *   anchor    advertises sn_remind_adv_t (non-connectable, about every 20 ms)
+ *             holding every pending reminder, one per wearable (a newer one for
+ *             the same wearable replaces the older), until it hears that
+ *             wearable's beacon with remind_ack == seq, or SN_REMIND_TIMEOUT_MS.
+ *   wearable  duty-cycled passive scan; on a new seq for its own ID it plays
+ *             the clip and advertises remind_ack = seq in sn_adv_t. */
+#define SN_REMIND_MEDS     1 /* "time to take your medicine" */
+#define SN_REMIND_PHONE    2 /* "please check your phone" */
+#define SN_REMIND_STATION  3 /* "please come to the nurse station" */
+#define SN_REMIND_NO_VOICE 16 /* during an alarm: help told, no call possible */
+
+#define SN_REMIND_TIMEOUT_MS 60000
+#define SN_REMIND_MAGIC      'R'
+#define SN_REMIND_ADV_MAX    8 /* entries in one 31-byte legacy advertisement */
+
+/* SN_T_CMD payload, and one entry of the anchor's advertisement. */
+typedef struct __attribute__((packed)) {
+	uint8_t wearable_id;
+	uint8_t id;  /* SN_REMIND_* */
+	uint8_t seq; /* 1-255; the wearable echoes it in sn_adv_t.remind_ack */
+} sn_cmd_remind_t;
+
+/* Anchor advertising: manufacturer data (AD type 0xFF), the first and only AD
+ * structure of an ADV_NONCONN_IND, so wearables can check it at fixed offsets.
+ * 3 + 3 * n bytes, n = 1..SN_REMIND_ADV_MAX. 'R' (82) is also a valid
+ * wearable ID, so the length tells the two apart: a wearable's sn_adv_t is
+ * exactly 8 bytes, and 3 + 3n never is. Anchors and wearables check it. */
+typedef struct __attribute__((packed)) {
+	uint16_t company; /* SN_COMPANY_ID (provisioned) */
+	uint8_t  magic;   /* SN_REMIND_MAGIC */
+	sn_cmd_remind_t e[]; /* n entries */
+} sn_remind_adv_t;
+#define SN_REMIND_ADV_LEN(n) (sizeof(sn_remind_adv_t) + (n) * sizeof(sn_cmd_remind_t))
+
 #ifdef __cplusplus
 #define SN_STATIC_ASSERT static_assert
 #else
@@ -342,7 +393,8 @@ SN_STATIC_ASSERT(sizeof(sn_adv_t) == 8, "sn_adv_t must be 8 bytes");
 SN_STATIC_ASSERT(sizeof(sn_alert_t) == 5, "sn_alert_t must be 5 bytes");
 SN_STATIC_ASSERT(sizeof(sn_hello_t) == 18, "sn_hello_t must be 18 bytes");
 SN_STATIC_ASSERT(offsetof(sn_hello_t, parent) == SN_HELLO_V1_SIZE, "parent[] follows the v1 fields");
-SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 10, "sn_sighting_t must be 10 bytes");
+SN_STATIC_ASSERT(sizeof(sn_sighting_t) == 11, "sn_sighting_t must be 11 bytes");
+SN_STATIC_ASSERT(offsetof(sn_sighting_t, remind_ack) == SN_SIGHTING_LEN_V3, "remind_ack follows the v3 fields");
 SN_STATIC_ASSERT(sizeof(sn_batt_ad_t) == 5, "sn_batt_ad_t must be 5 bytes");
 SN_STATIC_ASSERT(sizeof(sn_nrf_status_t) == 10, "sn_nrf_status_t must be 10 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_open_t) == 10, "sn_voice_open_t must be 10 bytes");
@@ -351,6 +403,8 @@ SN_STATIC_ASSERT(sizeof(sn_voice_close_t) == 2, "sn_voice_close_t must be 2 byte
 SN_STATIC_ASSERT(sizeof(sn_voice_state_t) == 16, "sn_voice_state_t must be 16 bytes");
 SN_STATIC_ASSERT(sizeof(sn_voice_probe_t) == 10, "sn_voice_probe_t must be 10 bytes");
 SN_STATIC_ASSERT(sizeof(sn_call_event_t) == 6, "sn_call_event_t must be 6 bytes");
+SN_STATIC_ASSERT(sizeof(sn_cmd_remind_t) == 3, "sn_cmd_remind_t must be 3 bytes");
+SN_STATIC_ASSERT(SN_REMIND_ADV_LEN(SN_REMIND_ADV_MAX) <= 29, "reminder advert must fit a legacy PDU");
 
 /* Wraparound-safe: is seq a newer than b? */
 static inline int sn_seq_newer(uint16_t a, uint16_t b)
