@@ -70,11 +70,13 @@ enum sn_event_kind {
 
 /* How long the wearer can cancel, on the wearable from the fall's confirmation
  * or the red press, and on the root from the first ALERT. The fall detector's
- * ~2 s check comes first, so a fall goes live about 15 s after its candidate.
+ * ~2 s check comes first, so a fall goes live about 22 s after its candidate.
  * The root starts later, so a cancel in the last moment still reaches it; a
- * lost cancel costs an unwanted call, never a missed one. */
-#define SN_GRACE_FALL_MS 13000
-#define SN_GRACE_SOS_MS  3000
+ * lost cancel costs an unwanted call, never a missed one. The wearable plays a
+ * reminder halfway through a fall's grace and "calling for help" at its end
+ * (sn_alarm.c). The Android relay app uses the same two values. */
+#define SN_GRACE_FALL_MS 20000
+#define SN_GRACE_SOS_MS  5000
 
 typedef struct __attribute__((packed)) {
 	uint8_t  wearable_id;
@@ -259,6 +261,8 @@ enum sn_call_phase {
 	SN_CALL_PH_ENDED     = 4,
 	SN_CALL_PH_CANCELLED = 5, /* the wearer pressed green */
 	SN_CALL_PH_NO_CALL   = 6, /* alert stands, but no call: at the limit or no anchor */
+	SN_CALL_PH_NO_VOICE  = 7, /* alert stands, but every anchor's link was too weak
+				   * at the grace end: no voice opened. Final for the call. */
 };
 
 typedef struct __attribute__((packed)) {
@@ -267,7 +271,7 @@ typedef struct __attribute__((packed)) {
 	uint8_t anchor_id;   /* 0 if none yet */
 	uint8_t kind;        /* enum sn_event_kind that raised it */
 	uint8_t phase;       /* enum sn_call_phase */
-	uint8_t reason;      /* enum sn_voice_reason, for ENDED and NO_CALL */
+	uint8_t reason;      /* enum sn_voice_reason, for ENDED, NO_CALL and NO_VOICE */
 } sn_call_event_t;
 
 /* Wearable advertising: manufacturer-specific data (AD type 0xFF) body.
