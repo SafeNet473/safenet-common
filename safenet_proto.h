@@ -66,6 +66,11 @@ enum sn_event_kind {
 	SN_EVT_FALL = 1, /* fall detector decision */
 	SN_EVT_SOS  = 2, /* red button: call now */
 	SN_EVT_CANCEL = 3, /* green button: cancels this wearable's newest FALL or SOS */
+	/* Green pressed while a reminder was repeating: the wearer confirmed the
+	 * newest one it played (the seq in sn_adv_t.remind_ack). Not an alarm:
+	 * the root only reports it (ALERT kind=REMIND_OK), and the Pi marks the
+	 * reminder confirmed. Added 2026-12-05. */
+	SN_EVT_REMIND_OK = 4,
 };
 
 /* How long the wearer can cancel, on the wearable from the fall's confirmation
@@ -304,7 +309,7 @@ typedef struct __attribute__((packed)) {
 } sn_adv_t;
 
 /* sn_adv_t.event_kind is split: the kind of the latest event in the low
- * nibble (0-2 today), wearable status in the top bits, so the advertisement
+ * nibble (0-4 today), wearable status in the top bits, so the advertisement
  * stays 8 bytes. Anchors pass the flags up in sn_sighting_t.flags. */
 #define SN_EVT_KIND_MASK 0x0F
 #define SN_WEAR_F_TOUCH  0x40 /* has a touch (worn) sensor: SN_WEAR_F_WORN is valid */
@@ -357,6 +362,7 @@ typedef struct __attribute__((packed)) {
 #define SN_REMIND_MEDS     1 /* "time to take your medicine" */
 #define SN_REMIND_PHONE    2 /* "please check your phone" */
 #define SN_REMIND_STATION  3 /* "please come to the nurse station" */
+#define SN_REMIND_WATER    4 /* "time to drink some water" (2026-12-05) */
 #define SN_REMIND_NO_VOICE 16 /* during an alarm: help told, no call possible */
 
 #define SN_REMIND_TIMEOUT_MS 60000
