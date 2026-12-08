@@ -10,6 +10,9 @@
 #include <zephyr/sys/reboot.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/logging/log_ctrl.h>
+#if defined(CONFIG_RETENTION_BOOT_MODE)
+#include <zephyr/retention/bootmode.h>
+#endif
 
 #include "safenet_proto.h"
 #include "sn_prov.h"
@@ -277,8 +280,22 @@ static void handle_line(const char *line)
 		k_msleep(300);
 		NRF_POWER->GPREGRET = 0x57;
 		sys_reboot(SYS_REBOOT_WARM);
+#elif defined(CONFIG_RETENTION_BOOT_MODE)
+		/* MCUboot with USB serial recovery (PCB wearable): the boot mode in
+		 * GPREGRET keeps MCUboot in recovery after the reboot, where the
+		 * host uploads an image with mcumgr (safenet-wearable
+		 * tools/usb_update.py). */
+		if (bootmode_set(BOOT_MODE_TYPE_BOOTLOADER) != 0) {
+			printk("SN-ERR boot mode not set\n");
+			reply_now();
+			return;
+		}
+		printk("SN-OK bootloader\n");
+		reply_now();
+		k_msleep(300);
+		sys_reboot(SYS_REBOOT_WARM);
 #else
-		printk("SN-ERR no UF2 bootloader on this board: program it over SWD\n");
+		printk("SN-ERR no USB bootloader on this board: program it over SWD\n");
 		reply_now();
 #endif
 		return;

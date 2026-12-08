@@ -28,7 +28,8 @@
  *     SN SET company=<c> id=<n> [key=<32 hex>]   nRF
  *     SN SET company=<c> role=<root|anchor>      ESP32
  *     SN ERASE                                   forget it all (back to build defaults)
- *     SN BOOT                                    UF2 boards: reboot into the UF2 drive
+ *     SN BOOT                                    reboot into the USB bootloader: the
+ *                                                UF2 drive, or MCUboot serial recovery
  *     SN ESP?  /  SN ESP <command>               anchor nRF: run "SN?" / "SN <command>"
  *                                                on its own ESP32 (next paragraph)
  *
